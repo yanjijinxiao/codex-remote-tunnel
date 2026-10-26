@@ -14,16 +14,26 @@ def request_stop(_signum, _frame):
     stopping = True
 
 
-def main():
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(signum, request_stop)
-    command = [
+def bridge_command():
+    mode = os.environ.get("CODEX_GATEWAY_MODE", "legacy")
+    if mode not in ("owner", "legacy"):
+        raise ValueError("CODEX_GATEWAY_MODE must be owner or legacy")
+    remote_command = 'exec "${CODEX_NODE_BIN:-$HOME/.local/bin/node}" "$HOME/.codex/remote-tunnel/http-bridge/http-bridge.mjs"'
+    if mode == "owner":
+        remote_command += " --gateway-owner"
+    return [
         "/usr/bin/ssh", "-T",
         "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
         "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
         "-o", "LogLevel=ERROR", os.environ.get("CODEX_SSH_TARGET", "codex-remote-control"),
-        'exec "${CODEX_NODE_BIN:-$HOME/.local/bin/node}" "$HOME/.codex/remote-tunnel/http-bridge/http-bridge.mjs"',
+        remote_command,
     ]
+
+
+def main():
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, request_stop)
+    command = bridge_command()
     # Share launchd's process group so a killed supervisor cannot orphan SSH.
     child = subprocess.Popen(command, stdin=subprocess.PIPE, bufsize=0)
     os.set_blocking(child.stdin.fileno(), False)

@@ -2,6 +2,7 @@
 """Bound short-lived checks and keep the health loop alive across SSH failures."""
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import signal
@@ -14,6 +15,7 @@ STOP_SIGNAL = 0
 STATE_DIR = Path.home() / ".codex" / "remote-tunnel"
 TUNNEL_LABEL = "com.codex.remote-tunnel"
 HEALTH_LABEL = "com.codex.remote-tunnel-health"
+TUNNEL_STATE = STATE_DIR / "tunnel-owner.json"
 
 
 def request_stop(signum, _frame):
@@ -94,13 +96,44 @@ def stop_tunnel(process):
         process.wait()
 
 
-def watch_tunnel(command):
+def publish_tunnel_owner(state, ssh_pid=None):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    temporary = TUNNEL_STATE.with_name(TUNNEL_STATE.name + ".%s.tmp" % os.getpid())
+    fd = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump({"state": state, "supervisorPid": os.getpid(), "sshPid": ssh_pid}, stream)
+    os.replace(str(temporary), str(TUNNEL_STATE))
+
+
+def wait_retry(seconds):
+    deadline = time.monotonic() + seconds
+    while not STOP_SIGNAL and time.monotonic() < deadline:
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+
+
+def listener_present():
+    port = int(os.environ.get("CODEX_SOCKS_PORT", "1080"))
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid SOCKS port")
+    command = [
+        "/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+        "-o", "ClearAllForwardings=yes",
+        "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "-o", "LogLevel=ERROR",
+        os.environ.get("CODEX_SSH_TARGET", "codex-remote-control"),
+        "listeners=$(ss -ltn 2>/dev/null) || exit 2; "
+        "printf '%s\\n' \"$listeners\" | awk '$4 ~ /:" + str(port) + "$/ {found=1} END {exit !found}'",
+    ]
+    return run_bounded(command, 20, stdout=subprocess.DEVNULL)
+
+
+def watch_owned_tunnel(command):
     # Keep SSH in the launchd job's process group so launchd also cleans it
     # up if this supervisor is killed without a chance to handle SIGTERM.
     process = subprocess.Popen(command, start_new_session=False)
     log("tunnel supervisor started pid=%s ssh_pid=%s" % (os.getpid(), process.pid))
     next_check = 0
     try:
+        publish_tunnel_owner("owned", process.pid)
         while process.poll() is None:
             if STOP_SIGNAL:
                 stop_tunnel(process)
@@ -110,11 +143,49 @@ def watch_tunnel(command):
                 next_check = time.time() + 30
             time.sleep(1)
         result = process.returncode if process.returncode >= 0 else 128 - process.returncode
-        log("tunnel supervisor: SSH exited status=%s; health supervisor can request restart" % result)
+        log("tunnel supervisor: SSH exited status=%s" % result)
         return result
     finally:
         if process.poll() is None:
             stop_tunnel(process)
+        publish_tunnel_owner("waiting")
+
+
+def watch_tunnel(command):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with (STATE_DIR / "tunnel-supervisor.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("tunnel supervisor: another local supervisor owns the lock")
+            return 75
+        delay = 5
+        previous = None
+        while not STOP_SIGNAL:
+            status = listener_present()
+            if STOP_SIGNAL:
+                break
+            if status != 1:
+                state = "standby" if status == 0 else "unknown"
+                publish_tunnel_owner(state)
+                if previous != state:
+                    log("tunnel supervisor: %s; preserving existing listener, no remote signals" % state)
+                previous = state
+                ensure_service(HEALTH_LABEL)
+                wait_retry(15 if status == 0 else 30)
+                continue
+            previous = "owned"
+            started = time.monotonic()
+            watch_owned_tunnel(command)
+            if STOP_SIGNAL:
+                break
+            if time.monotonic() - started >= 60:
+                delay = 5
+            log("tunnel supervisor: retrying after %ss" % delay)
+            wait_retry(delay)
+            delay = min(60, delay * 2)
+        publish_tunnel_owner("stopped")
+    return 128 + STOP_SIGNAL if STOP_SIGNAL else 0
 
 
 def health_loop():

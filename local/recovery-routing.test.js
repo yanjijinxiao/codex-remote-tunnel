@@ -97,3 +97,34 @@ run_remote() {
 proxy_check
 `);
 });
+
+test("startup never terminates an existing remote listener", () => {
+  const source = fs.readFileSync(path.join(__dirname, 'run-tunnel.sh'), 'utf8');
+  assert.doesNotMatch(source, /kill -TERM|removed stale remote listener/);
+});
+
+test("manual transport repair refuses external listener ownership", t => {
+  shell(t, `
+listener_pid() { echo 123; }
+local_tunnel_owned() { return 1; }
+run_remote() { exit 80; }
+kickstart_tunnel() { exit 81; }
+if rebuild_tunnel_now; then exit 82; fi
+`);
+});
+
+test("transport restart refuses active or unknown tasks", t => {
+  for (const state of ['active', 'unknown']) shell(t, `
+app_server_protocol_probe() { APP_SERVER_RESULT='{"state":"${state}"}'; return 0; }
+if kickstart_tunnel; then exit 80; fi
+`);
+  shell(t, `
+app_server_protocol_probe() { return 1; }
+if kickstart_tunnel; then exit 80; fi
+`);
+});
+
+test("automatic repair never signals a remote forwarding sshd", () => {
+  const source = fs.readFileSync(path.join(__dirname, 'check-tunnel.sh'), 'utf8');
+  assert.doesNotMatch(source, /run_remote "kill -TERM \$pid(?:_before)?"/);
+});

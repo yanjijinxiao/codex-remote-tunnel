@@ -950,7 +950,32 @@ ensure_single_app_server() {
   fi
 }
 
+local_tunnel_owned() {
+  local supervisor_pid
+  supervisor_pid=$(current_tunnel_pid)
+  /usr/bin/python3 - "$STATE_DIR/tunnel-owner.json" "$supervisor_pid" <<'PY'
+import json, subprocess, sys
+try:
+    with open(sys.argv[1]) as stream:
+        value = json.load(stream)
+    supervisor = int(sys.argv[2])
+    child = int(value["sshPid"])
+    parent = subprocess.check_output(["/bin/ps", "-p", str(child), "-o", "ppid="], text=True).strip()
+    sys.exit(0 if value["state"] == "owned" and value["supervisorPid"] == supervisor and int(parent) == supervisor else 1)
+except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+    sys.exit(1)
+PY
+}
+
 kickstart_tunnel() {
+  if ! app_server_protocol_probe activity; then
+    log "tunnel restart deferred: task activity could not be confirmed"
+    return 1
+  fi
+  case "$APP_SERVER_RESULT" in
+    *'"state":"idle"'*) ;;
+    *) log "tunnel restart deferred: tasks active or unknown"; return 1 ;;
+  esac
   log "kickstarting $LABEL"
   /bin/launchctl kickstart -k "gui/$(/usr/bin/id -u)/$LABEL" >> "$LOG" 2>&1
 }
@@ -963,17 +988,14 @@ rebuild_tunnel_now() {
     return 1
   fi
   if [ -n "$pid" ]; then
-    log "manual tunnel rebuild terminating remote sshd pid=$pid"
-    cleanup_result=$(run_remote "kill -TERM $pid")
-    cleanup_status=$?
-    if [ "$cleanup_status" -ne 0 ]; then
-      log "manual tunnel rebuild failed to terminate pid=$pid status=$cleanup_status result=$cleanup_result"
+    if ! local_tunnel_owned; then
+      log "manual tunnel rebuild refused: listener ownership is external or unknown; no remote SSHD signals"
       return 1
     fi
   else
     log "manual tunnel rebuild found no remote listener"
   fi
-  kickstart_tunnel
+  kickstart_tunnel || return 1
   sleep 5
   if proxy_check; then
     write_number "$FAIL_FILE" 0
@@ -1362,17 +1384,15 @@ if [ "$pid_before" != "$pid_after" ]; then
   exit 0
 fi
 
-log "confirmed stuck remote sshd pid=$pid_before; terminating reverse forward"
-cleanup_result=$(run_remote "kill -TERM $pid_before")
-cleanup_status=$?
-if [ "$cleanup_status" -ne 0 ]; then
-  log "failed to terminate pid=$pid_before status=$cleanup_status result=$cleanup_result"
+if ! local_tunnel_owned; then
+  log "ACTION_REQUIRED: unhealthy listener has external or unknown ownership; preserving it without remote SSHD signals"
   exit 0
 fi
 
+log "confirmed stuck locally owned tunnel; restarting only its local launchd job"
 write_number "$REPAIR_FILE" "$now"
 write_number "$REPAIR_PID_FILE" "$pid_before"
-kickstart_tunnel
+kickstart_tunnel || exit 0
 sleep 5
 if proxy_check; then
   write_number "$FAIL_FILE" 0

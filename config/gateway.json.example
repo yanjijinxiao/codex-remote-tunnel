@@ -1,0 +1,12 @@
+{
+  "httpPort": 8080,
+  "primary": "workstation-a",
+  "allowFallback": false,
+  "healthUrl": "https://service.example.invalid/health",
+  "intervalMs": 15000,
+  "timeoutMs": 8000,
+  "backends": [
+    { "id": "workstation-a", "socksPort": 1080, "enabled": true },
+    { "id": "workstation-b", "socksPort": 1081, "enabled": false }
+  ]
+}

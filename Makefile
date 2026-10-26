@@ -14,6 +14,7 @@ check:
 test: check
 	node --test local/*.test.js remote/*.test.js remote/http-bridge/*.test.mjs
 	PYTHONDONTWRITEBYTECODE=1 python3 local/test_auth_policy.py
+	PYTHONDONTWRITEBYTECODE=1 python3 local/test_supervise.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/test_render_launchd.py
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/test_privacy.py
 

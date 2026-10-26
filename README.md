@@ -29,6 +29,16 @@ python3 tools/render-launchd.py
 
 输出在被 Git 忽略的 `generated/launchd/`。该命令不安装或启动服务。
 
+## 多端保活
+
+同一远端端口只能有一个监听者。发现已有监听时，本机隧道进入待机，不终止远端 SSHD；端口释放后再自动接管。HTTP 桥接采用相同的待机机制。
+
+本机通过锁防止重复管理，并以私有的 `tunnel-owner.json` 记录当前子进程。健康检查只允许在确认任务空闲后重启本机拥有的隧道；外部或未知归属的异常监听需要其所属控制端处理。SSH 快速失败会逐步退避，避免反复抢占。
+
+需要隔离多台电脑时，为每台电脑配置不同的远端 SOCKS 端口。参照 `config/gateway.json.example` 在远端仓库外创建私有的 `~/.codex/remote-tunnel/gateway.json`，应用仍使用其中的固定 HTTP 入口。
+
+只有指定电脑设置 `CODEX_GATEWAY_MODE=owner`。其他旧桥接调用在检测到该配置后仅维持待机，不再绑定入口。`allowFallback=false` 时只探测、使用指定主上游，主上游不可用就返回 503，不改用另一台电脑或直连。只有显式允许备用路由时，后续新连接才会选择健康备用；不会重放业务请求或迁移已建立的连接。配置中的 CA 文件用于严格验证 HTTPS 健康探针。
+
 ## 验证
 
 使用 macOS、Bash、Python 3、Node.js 24 和 npm：

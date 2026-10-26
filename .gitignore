@@ -36,6 +36,13 @@ sessions/
 health-probe-*.json*
 task-progress.json
 remote-*.json
+gateway.json
+gateway.json.*
+!gateway.json.example
+egress-id
+tunnel-owner.json
+gateway-cutover-*.json
+*.incoming-*
 *.failcount
 *.last-*
 *.lock

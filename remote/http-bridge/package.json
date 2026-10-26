@@ -1,5 +1,6 @@
 {
   "dependencies": {
-    "proxy-chain": "^3.0.1"
+    "proxy-chain": "^3.0.1",
+    "socks-proxy-agent": "10.1.0"
   }
 }
