@@ -103,6 +103,21 @@ test("startup never terminates an existing remote listener", () => {
   assert.doesNotMatch(source, /kill -TERM|removed stale remote listener/);
 });
 
+test("a missing control socket tries bounded recovery and never unlinks a live entry", t => {
+  const source = fs.readFileSync(path.join(__dirname, 'check-tunnel.sh'), 'utf8');
+  assert.doesNotMatch(source, /rm -f [^\n]*app-server-control\.sock/);
+  shell(t, `
+mkdir -p "$STATE_DIR/.codex/remote-tunnel"
+touch "$STATE_DIR/.codex/remote-tunnel/"{probe-codex-app-server,restore-control-link}.js
+run_remote() { HOME="$STATE_DIR"; eval "$1"; }
+timeout() { echo "$@" >> "$STATE_DIR/calls"; return 1; }
+app_server_protocol_probe progress
+[ "$?" = 67 ] && [ "$APP_SERVER_KIND" = socket-missing ] &&
+grep -q '^5 node .*restore-control-link.js' "$STATE_DIR/calls" &&
+grep -q 'preserving processes' "$LOG"
+`);
+});
+
 test("manual transport repair refuses external listener ownership", t => {
   shell(t, `
 listener_pid() { echo 123; }

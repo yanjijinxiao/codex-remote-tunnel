@@ -20,4 +20,14 @@ export CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-$SSL_CERT_FILE}"
 export REQUESTS_CA_BUNDLE="${REQUESTS_CA_BUNDLE:-$SSL_CERT_FILE}"
 export NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-$CODEX_EXTRA_CA_FILE}"
 
+# Repair a missing default entry before Desktop opens its stdio stream.
+# A custom --sock, an existing entry, or a fresh CLI startup stays native.
+if [[ $# == 2 && $1 == app-server && $2 == proxy ]]; then
+  control="$codex_home/app-server-control/app-server-control.sock"
+  restore="$HOME/.codex/remote-tunnel/restore-control-link.js"
+  if [[ ! -e "$control" && ! -L "$control" && -r "$restore" ]]; then
+    timeout 5 node "$restore" "$codex_home" >/dev/null 2>&1 || :
+  fi
+fi
+
 exec "${CODEX_REAL_BIN:-$HOME/.local/bin/codex-real}" "$@"

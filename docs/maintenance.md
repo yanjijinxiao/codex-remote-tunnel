@@ -18,11 +18,13 @@
 | --- | --- |
 | `local/` 内的非测试脚本 | 本机 `$HOME/.codex/remote-tunnel/` |
 | 渲染后的 LaunchAgent | 本机 `$HOME/Library/LaunchAgents/` |
-| `remote/probe-codex-app-server.js`、`remote/task-progress.js` | 远端 `$HOME/.codex/remote-tunnel/` |
+| `remote/probe-codex-app-server.js`、`remote/task-progress.js`、`remote/restore-control-link.js` | 远端 `$HOME/.codex/remote-tunnel/` |
 | `remote/codex-wrapper` | 远端 `$HOME/.local/bin/codex` |
 | `remote/http-bridge/` 内的非测试文件 | 远端 `$HOME/.codex/remote-tunnel/http-bridge/` |
 
 源码中的路径基于运行用户的 HOME，不假设用户名或项目目录。部署时只安装需要的生产文件，不同步整个仓库。
+
+Linux 上部分 CLI 版本用私有运行目录中的套接字和默认控制入口的符号链接。部署时先安装探针与入口修复脚本，再更新包装器和健康检查。默认代理重连或健康检查发现入口缺失时，只核对当前用户、路径摘要、目录权限、套接字和握手返回的 Codex 主目录；不扫描其他服务、不覆盖现有入口、不终止进程。路径规则改变或身份不符时保留现场，交由 CLI 自行启动或人工排查。
 
 ## 修改与验证
 

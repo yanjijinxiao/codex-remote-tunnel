@@ -348,18 +348,28 @@ app_server_protocol_probe() {
       exit 66
     fi
     if [ ! -S "$socket" ]; then
-      printf "app-server control socket is missing"
-      exit 67
+      restore="$HOME/.codex/remote-tunnel/restore-control-link.js"
+      if [ -r "$restore" ]; then
+        timeout 5 node "$restore" "$HOME/.codex" || exit 67
+      fi
+      [ -S "$socket" ] || exit 67
+      echo "control socket recovered"
     fi
     timeout '"$APP_SERVER_PROBE_TIMEOUT"' node "$probe" "$socket" '"$mode"' '"$APP_SERVER_REQUEST_TIMEOUT"'
   ')
   APP_SERVER_STATUS=$?
+  case "$APP_SERVER_RESULT" in
+    "control socket recovered"*)
+      log "app-server control socket recovered without a restart"
+      APP_SERVER_RESULT=${APP_SERVER_RESULT#*$'\n'}
+      ;;
+  esac
   case "$APP_SERVER_STATUS" in
     0) APP_SERVER_KIND="healthy" ;;
     3) APP_SERVER_KIND="active" ;;
     4) APP_SERVER_KIND="needs-attention" ;;
     66) APP_SERVER_KIND="helper-missing" ;;
-    67) APP_SERVER_KIND="socket-missing" ;;
+    67) APP_SERVER_KIND="socket-missing"; log "app-server control socket unavailable; preserving processes" ;;
     124) APP_SERVER_KIND="timeout" ;;
     255) APP_SERVER_KIND="ssh" ;;
     *) APP_SERVER_KIND="protocol" ;;
@@ -443,8 +453,8 @@ restart_app_server() {
         return 0
       fi
     done
-    log "no Codex code-mode app-server process found; clearing stale control socket and starting one"
-    start_result=$(run_remote 'mkdir -p "$HOME/.codex/app-server-control"; rm -f "$HOME/.codex/app-server-control/app-server-control.sock"; nohup "$HOME/.local/bin/codex" -c features.code_mode_host=true app-server --listen unix:// >"$HOME/.codex/app-server-control/app-server.log" 2>&1 &')
+    log "no Codex code-mode app-server process found; letting Codex manage its control socket"
+    start_result=$(run_remote '(umask 077; mkdir -p "$HOME/.codex/app-server-control") || exit 1; nohup "$HOME/.local/bin/codex" -c features.code_mode_host=true app-server --listen unix:// >"$HOME/.codex/app-server-control/app-server.log" 2>&1 &')
     start_status=$?
     if [ "$start_status" -ne 0 ]; then
       log "app-server start failed status=$start_status result=$start_result"
